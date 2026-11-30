@@ -830,39 +830,54 @@ function proximoDiaPago(desde, festivos){
   for (let i=0;i<14;i++){ d.setDate(d.getDate()+1); if (esDiaPago(d, festivos)) return new Date(d); }
   return d;
 }
+const FN_PAGO_HOY = "https://idxinayojtbxjovvliwh.supabase.co/functions/v1/pago-hoy";
 async function renderPagoHoy(){
   const el = document.getElementById("panelPagoHoy");
   if (!el) return;
   const festivos = await getFestivosCO();
   const hoy = new Date(); hoy.setHours(0,0,0,0);
+  const hoyI = _isoLocal(hoy);
   const dias = ["domingo","lunes","martes","miércoles","jueves","viernes","sábado"];
-  const pagados = new Set(pagosData.map(p => p.guia));
-  const hoyI = hoyISO();
-  const pend = guiasData
-    .filter(g => esEntregada(g.estado) && !pagados.has(g.guia) && (Number(g.valor_producto)||0) > 0)
-    .map(g => ({ g, d: diasEntre(g.fec_entrega, hoyI) }));
-  const listo = pend.filter(x => x.d !== null && x.d >= DIAS_PAGO_TRAS_ENTREGA);
-  const montoListo  = listo.reduce((s,x)=>s+(Number(x.g.valor_producto)||0),0);
-  const montoTotal  = pend.reduce((s,x)=>s+(Number(x.g.valor_producto)||0),0);
 
-  if (esDiaPago(hoy, festivos)) {
+  // Traslado(s) de ENVIA con fecha de hoy que ya están en la base.
+  function pagoDeHoy(){
+    const t = pagosData.filter(p => p.fec_traslado === hoyI);
+    const nums = [...new Set(t.map(p => p.num_traslado).filter(Boolean))];
+    return { total: t.reduce((s,p)=>s+(Number(p.valor_producto)||0),0), guias: t.length, nums };
+  }
+  let pago = pagoDeHoy();
+  const esPagoCal = esDiaPago(hoy, festivos);
+
+  // Si es día de pago y el traslado de hoy aún no está en la base, vamos a ENVIA a buscarlo.
+  if (esPagoCal && pago.total === 0) {
+    el.className = "panel pago-hoy no";
+    el.innerHTML = `<div class="ph-flag">🔎 Buscando el pago de hoy en ENVIA…</div>`;
+    try {
+      const r = await fetch(FN_PAGO_HOY, { method: "POST" });
+      const j = await r.json();
+      if (j && j.ok && j.total > 0) { pagosData = await supabaseSelect("envia_pagos"); pago = pagoDeHoy(); }
+    } catch (e) {}
+  }
+
+  if (pago.total > 0) {
     el.className = "panel pago-hoy si";
     el.innerHTML =
-      `<div class="ph-flag">✅ Hoy hay pago de ENVIA (${dias[hoy.getDay()]})</div>` +
-      `<div class="ph-monto">${formatMoney(montoListo)}</div>` +
-      `<div class="ph-sub">${listo.length
-        ? `estimado para consignarte hoy — ${listo.length} guía(s) entregada(s) que ya cumplieron el plazo`
-        : `no hay guías que ya cumplan el plazo; puede que hoy no te consignen o sea un monto menor`}</div>` +
-      `<div class="ph-nota">Entregado sin consignar en total: <strong>${formatMoney(montoTotal)}</strong> (${pend.length} guía/s). ` +
-      `ENVIA consigna ~${DIAS_PAGO_TRAS_ENTREGA} días hábiles después de entregar; es un <strong>estimado</strong>, no el valor exacto del traslado.</div>`;
+      `<div class="ph-flag">✅ Pago de hoy — ENVIA te consigna (${dias[hoy.getDay()]})</div>` +
+      `<div class="ph-monto">${formatMoney(pago.total)}</div>` +
+      `<div class="ph-sub">${pago.guias} guía(s)${pago.nums.length ? " · traslado " + pago.nums.join(", ") : ""}</div>` +
+      `<div class="ph-nota">Es el <strong>valor bruto</strong> recaudado del traslado de hoy. Al banco te llega un poco menos: ENVIA le descuenta el flete.</div>`;
+  } else if (esPagoCal) {
+    el.className = "panel pago-hoy no";
+    el.innerHTML =
+      `<div class="ph-flag">Hoy es día de pago, pero ENVIA aún no publica el traslado</div>` +
+      `<div class="ph-sub">Suelen subirlo durante el día. Vuelve más tarde o dale a <strong>🔄 Actualizar desde ENVIA</strong>.</div>`;
   } else {
     const prox = proximoDiaPago(hoy, festivos);
     el.className = "panel pago-hoy no";
     el.innerHTML =
       `<div class="ph-flag">Hoy no hay pago de ENVIA</div>` +
       `<div class="ph-sub">Los pagos son <strong>lunes, miércoles y viernes</strong> (martes si el lunes es festivo). ` +
-      `Próximo pago: <strong>${dias[prox.getDay()]} ${prox.toLocaleDateString("es-CO")}</strong>.</div>` +
-      `<div class="ph-nota">Entregado sin consignar hasta ahora: <strong>${formatMoney(montoTotal)}</strong> en ${pend.length} guía(s).</div>`;
+      `Próximo pago: <strong>${dias[prox.getDay()]} ${prox.toLocaleDateString("es-CO")}</strong>.</div>`;
   }
 }
 
