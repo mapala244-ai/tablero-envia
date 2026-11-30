@@ -106,6 +106,24 @@
     background:var(--gold);color:#fff;border:none;padding:8px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600;
   }
   .btn-refresh:hover{background:var(--gold-dk);}
+  .head-right{display:flex;flex-direction:column;align-items:flex-end;gap:8px;}
+  .btn-actualizar{
+    background:var(--green,#1a7f4b);color:#fff;border:none;padding:10px 18px;border-radius:8px;cursor:pointer;
+    font-size:14px;font-weight:700;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.15);
+  }
+  .btn-actualizar:hover{filter:brightness(1.08);}
+  .btn-actualizar:disabled{opacity:.75;cursor:progress;}
+  .pago-hoy{border-radius:12px;padding:18px 20px;margin-bottom:18px;}
+  .pago-hoy.si{background:linear-gradient(135deg,#1a7f4b,#14663c);color:#fff;}
+  .pago-hoy.no{background:#eef0f3;border:1px solid var(--line);color:var(--ink);}
+  .pago-hoy .ph-flag{font-size:15px;font-weight:800;letter-spacing:.3px;text-transform:uppercase;opacity:.95;}
+  .pago-hoy .ph-monto{font-size:40px;font-weight:800;line-height:1.1;margin:4px 0;}
+  .pago-hoy.si .ph-sub{font-size:14px;opacity:.95;}
+  .pago-hoy .ph-sub{font-size:14px;color:var(--muted);}
+  .pago-hoy.si .ph-sub{color:#eafff3;}
+  .pago-hoy .ph-nota{font-size:12px;margin-top:10px;opacity:.9;line-height:1.5;}
+  .pago-hoy.si .ph-nota{color:#d7f5e6;}
+  .pago-hoy.no .ph-nota{color:var(--muted);}
   .btn-clear{
     background:#fff;color:var(--muted);border:1px solid var(--line);padding:8px 12px;
     border-radius:6px;cursor:pointer;font-size:13px;
@@ -218,10 +236,17 @@
     <h1>Control de Pagos <span>ENVIA</span></h1>
     <div class="sub">Tiendas Barón — estados de guías y cruce con consignaciones</div>
   </div>
-  <div class="sub" id="lastSync">—</div>
+  <div class="head-right">
+    <button class="btn-actualizar" id="btnActualizarEnvia">🔄 Actualizar desde ENVIA</button>
+    <div class="sub" id="lastSync">—</div>
+  </div>
 </header>
 
 <main>
+
+  <div class="panel pago-hoy no" id="panelPagoHoy">
+    <div class="ph-flag">Revisando pago de hoy…</div>
+  </div>
 
   <div class="cards" id="cards">
     <div class="card"><div class="lbl">Guías totales</div><div class="val" id="cTotal">0</div></div>
@@ -781,6 +806,66 @@ function estadoPagoDe(guiaRow, pagoRow) {
   return "OTRO";
 }
 
+// ---- Panel: ¿hay pago hoy? ----
+// ENVIA consigna lunes, miércoles y viernes; si el lunes es festivo, paga el martes.
+const _isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+let _festivosCO = null;
+async function getFestivosCO(){
+  if (_festivosCO) return _festivosCO;
+  const s = new Set(); const y = new Date().getFullYear();
+  for (const yr of [y, y+1]) {
+    try { const r = await fetch(`https://date.nager.at/api/v3/PublicHolidays/${yr}/CO`);
+      if (r.ok){ for (const h of await r.json()) s.add(h.date); } } catch(e){}
+  }
+  _festivosCO = s; return s;
+}
+function esDiaPago(date, festivos){
+  const dow = date.getDay(); // 0 dom .. 6 sab
+  if ((dow===1||dow===3||dow===5) && !festivos.has(_isoLocal(date))) return true;   // lun/mié/vie normal
+  if (dow===2){ const ay=new Date(date); ay.setDate(ay.getDate()-1); if (festivos.has(_isoLocal(ay))) return true; } // martes tras lunes festivo
+  return false;
+}
+function proximoDiaPago(desde, festivos){
+  const d = new Date(desde);
+  for (let i=0;i<14;i++){ d.setDate(d.getDate()+1); if (esDiaPago(d, festivos)) return new Date(d); }
+  return d;
+}
+async function renderPagoHoy(){
+  const el = document.getElementById("panelPagoHoy");
+  if (!el) return;
+  const festivos = await getFestivosCO();
+  const hoy = new Date(); hoy.setHours(0,0,0,0);
+  const dias = ["domingo","lunes","martes","miércoles","jueves","viernes","sábado"];
+  const pagados = new Set(pagosData.map(p => p.guia));
+  const hoyI = hoyISO();
+  const pend = guiasData
+    .filter(g => esEntregada(g.estado) && !pagados.has(g.guia) && (Number(g.valor_producto)||0) > 0)
+    .map(g => ({ g, d: diasEntre(g.fec_entrega, hoyI) }));
+  const listo = pend.filter(x => x.d !== null && x.d >= DIAS_PAGO_TRAS_ENTREGA);
+  const montoListo  = listo.reduce((s,x)=>s+(Number(x.g.valor_producto)||0),0);
+  const montoTotal  = pend.reduce((s,x)=>s+(Number(x.g.valor_producto)||0),0);
+
+  if (esDiaPago(hoy, festivos)) {
+    el.className = "panel pago-hoy si";
+    el.innerHTML =
+      `<div class="ph-flag">✅ Hoy hay pago de ENVIA (${dias[hoy.getDay()]})</div>` +
+      `<div class="ph-monto">${formatMoney(montoListo)}</div>` +
+      `<div class="ph-sub">${listo.length
+        ? `estimado para consignarte hoy — ${listo.length} guía(s) entregada(s) que ya cumplieron el plazo`
+        : `no hay guías que ya cumplan el plazo; puede que hoy no te consignen o sea un monto menor`}</div>` +
+      `<div class="ph-nota">Entregado sin consignar en total: <strong>${formatMoney(montoTotal)}</strong> (${pend.length} guía/s). ` +
+      `ENVIA consigna ~${DIAS_PAGO_TRAS_ENTREGA} días hábiles después de entregar; es un <strong>estimado</strong>, no el valor exacto del traslado.</div>`;
+  } else {
+    const prox = proximoDiaPago(hoy, festivos);
+    el.className = "panel pago-hoy no";
+    el.innerHTML =
+      `<div class="ph-flag">Hoy no hay pago de ENVIA</div>` +
+      `<div class="ph-sub">Los pagos son <strong>lunes, miércoles y viernes</strong> (martes si el lunes es festivo). ` +
+      `Próximo pago: <strong>${dias[prox.getDay()]} ${prox.toLocaleDateString("es-CO")}</strong>.</div>` +
+      `<div class="ph-nota">Entregado sin consignar hasta ahora: <strong>${formatMoney(montoTotal)}</strong> en ${pend.length} guía(s).</div>`;
+  }
+}
+
 async function cargarTablero() {
   document.getElementById("tbody").innerHTML = '<tr><td colspan="14" class="empty">Cargando datos del tablero...</td></tr>';
   try {
@@ -789,6 +874,7 @@ async function cargarTablero() {
       supabaseSelect("envia_pagos")
     ]);
     document.getElementById("lastSync").textContent = "Actualizado: " + new Date().toLocaleString("es-CO");
+    renderPagoHoy();
     renderPendientesCobro();
     renderTotalPorCobrar(renderDineroEnCamino());
     renderDineroFrenado();
@@ -1334,6 +1420,26 @@ function renderTablero() {
 // ---------- Eventos ----------
 
 document.getElementById("btnRefresh").addEventListener("click", cargarTablero);
+
+// Botón "Actualizar desde ENVIA": corre la actualización en el servidor (Supabase
+// Edge Function), que baja de ENVIA y actualiza la base; luego recarga el tablero.
+document.getElementById("btnActualizarEnvia").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = "⏳ Actualizando desde ENVIA…";
+  try {
+    const r = await fetch("https://idxinayojtbxjovvliwh.supabase.co/functions/v1/actualizar-envia?dias=45", { method: "POST" });
+    const j = await r.json().catch(() => ({ ok:false }));
+    if (!r.ok || !j.ok) throw new Error(j.error || ("HTTP " + r.status));
+    await cargarTablero();
+    btn.innerHTML = "✅ Actualizado";
+  } catch (err) {
+    btn.innerHTML = "⚠ No se pudo — reintenta";
+  } finally {
+    setTimeout(() => { btn.innerHTML = original; btn.disabled = false; }, 2800);
+  }
+});
 document.getElementById("fPago").addEventListener("change", renderTablero);
 document.getElementById("fBusqueda").addEventListener("input", renderTablero);
 document.getElementById("fEstadoEnvia").addEventListener("change", (e) => {
