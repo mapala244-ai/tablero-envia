@@ -7,6 +7,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>Control de Pagos ENVIA — Tiendas Barón</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
   :root{
     --bg:#f7f6f3;
@@ -127,6 +128,12 @@
   .pago-hoy .ph-nota{font-size:12px;margin-top:10px;opacity:.9;line-height:1.5;}
   .pago-hoy.si .ph-nota{color:#d7f5e6;}
   .pago-hoy.no .ph-nota{color:var(--muted);}
+  .banco-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:6px 0 12px;}
+  .banco-bar .status-msg{font-size:12px;color:var(--muted);}
+  .conc-resumen{background:#eef0f3;border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13.5px;line-height:1.6;}
+  .pill-ok{color:#1a7f4b;font-weight:700;}
+  .pill-falta{color:var(--amber,#b26b00);font-weight:700;}
+  .pill-dif{color:var(--red);font-weight:700;}
   .btn-clear{
     background:#fff;color:var(--muted);border:1px solid var(--line);padding:8px 12px;
     border-radius:6px;cursor:pointer;font-size:13px;
@@ -261,18 +268,36 @@
   </div>
 
   <div class="panel">
-    <h2>Pagos de ENVIA este mes <small id="pmResumen">— traslados (consignaciones) del mes en curso</small></h2>
+    <h2>Despachos a recaudo este mes <small id="dmResumen">— lo despachado a contraentrega en el mes en curso</small></h2>
+    <div class="cards">
+      <div class="card"><div class="lbl">Despachadas</div><div class="val" id="dmTotal">0</div><div class="hint" id="dmTotalV">$0</div></div>
+      <div class="card green"><div class="lbl">Me pagaron</div><div class="val" id="dmPagadas">0</div><div class="hint" id="dmPagadasV">$0</div></div>
+      <div class="card amber"><div class="lbl">Me están debiendo</div><div class="val" id="dmCobrar">0</div><div class="hint" id="dmCobrarV">$0</div></div>
+      <div class="card"><div class="lbl">En novedad</div><div class="val" id="dmNovedad">0</div><div class="hint" id="dmNovedadV">$0</div></div>
+      <div class="card"><div class="lbl">Devueltas</div><div class="val" id="dmDevuelta">0</div><div class="hint" id="dmDevueltaV">$0</div></div>
+    </div>
+    <div class="nota" id="dmNota"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Pagos de ENVIA este mes <small id="pmResumen">— traslados del mes y conciliación con el banco</small></h2>
     <div class="cobro-head">
       <span class="cobro-total" id="pmTotal">$0</span>
       <span class="cobro-sub" id="pmSub">—</span>
     </div>
+    <div class="banco-bar">
+      <button class="btn-refresh" id="btnCargarExtracto">📄 Cargar extracto de Bancolombia (Excel)</button>
+      <input type="file" id="fileExtracto" accept=".xls,.xlsx" style="display:none">
+      <span class="status-msg" id="extractoStatus">Sin extracto cargado — carga el Excel del banco para ver qué llegó.</span>
+    </div>
+    <div id="concResumen" class="conc-resumen" style="display:none;"></div>
     <div class="table-wrap">
-      <div class="table-scroll" style="max-height:320px;">
+      <div class="table-scroll" style="max-height:340px;">
         <table>
           <thead>
-            <tr><th>Fecha</th><th>Traslado</th><th class="num">Guías</th><th class="num">Bruto</th><th class="num">Flete (desc.)</th><th class="num">Neto esperado</th></tr>
+            <tr><th>Fecha</th><th>Traslado</th><th class="num">Guías</th><th class="num">Reportado</th><th class="num">Recibido banco</th><th class="num">Descuento</th><th>Estado</th></tr>
           </thead>
-          <tbody id="tbodyPagosMes"><tr><td colspan="6" class="empty">Sin datos.</td></tr></tbody>
+          <tbody id="tbodyPagosMes"><tr><td colspan="7" class="empty">Sin datos.</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -903,45 +928,141 @@ async function renderPagoHoy(){
   }
 }
 
-// ---- Panel: pagos (traslados) del mes en curso ----
+// ---- Panel: despachos a recaudo del mes ----
+function renderDespachosMes(){
+  if (!document.getElementById("dmTotal")) return;
+  const hoy = new Date();
+  const ym = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,"0")}`;
+  const meses = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+  const pagados = new Set(pagosData.map(p => p.guia));
+  const disp = guiasData.filter(g => (g.fec_captura||"").slice(0,7) === ym);
+  const cat = { pagada:{n:0,v:0}, cobrar:{n:0,v:0}, novedad:{n:0,v:0}, devuelta:{n:0,v:0} };
+  disp.forEach(g => {
+    const v = Number(g.valor_producto)||0;
+    const fase = faseDe(g.estado);
+    let c;
+    if (pagados.has(g.guia)) c = cat.pagada;
+    else if (fase === "devuelta") c = cat.devuelta;
+    else if (fase === "problema") c = cat.novedad;
+    else c = cat.cobrar;           // en tránsito o entregada sin pagar = me deben
+    c.n++; c.v += v;
+  });
+  const totN = disp.length, totV = disp.reduce((s,g)=>s+(Number(g.valor_producto)||0),0);
+  const set = (id, n, v) => { document.getElementById(id).textContent = n; document.getElementById(id+"V").textContent = formatMoney(v); };
+  set("dmTotal", totN, totV);
+  set("dmPagadas", cat.pagada.n, cat.pagada.v);
+  set("dmCobrar", cat.cobrar.n, cat.cobrar.v);
+  set("dmNovedad", cat.novedad.n, cat.novedad.v);
+  set("dmDevuelta", cat.devuelta.n, cat.devuelta.v);
+  document.getElementById("dmResumen").textContent = `— despachado a recaudo en ${meses[hoy.getMonth()]} ${hoy.getFullYear()}`;
+  document.getElementById("dmNota").textContent =
+    `De ${totN} envío(s) despachado(s) a recaudo este mes (${formatMoney(totV)}): ` +
+    `${cat.pagada.n} ya te los pagaron, ${cat.cobrar.n} están pendientes (te deben), ${cat.novedad.n} en novedad y ${cat.devuelta.n} devueltas. ` +
+    `Se cuenta por fecha de despacho (captura). Todas son a contraentrega (recaudo).`;
+}
+
+// ---- Panel: pagos del mes + conciliación con el banco ----
+let bancoDeposits = [];     // depósitos de ENVIA (COLVANES) hallados en el extracto
+let bancoCargado = false;
+
+// Lee el extracto de Bancolombia (XLS/XLSX) y saca los depósitos de ENVIA (COLVANES).
+function parseExtracto(arrayBuffer){
+  const wb = XLSX.read(arrayBuffer, { type:"array", cellDates:true });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(ws, { header:1, raw:true });
+  let hi = rows.findIndex(r => r && r.some(c=>String(c).trim().toLowerCase()==="fecha") && r.some(c=>String(c).trim().toLowerCase()==="valor"));
+  if (hi < 0) hi = 0;
+  const header = (rows[hi]||[]).map(c=>String(c||"").trim().toLowerCase());
+  const col = (pre, def)=>{ const i = header.findIndex(h=>h.startsWith(pre)); return i<0?def:i; };
+  const ci = { fecha:col("fecha",0), desc:col("descrip",1), ref:col("refer",2), valor:col("valor",3) };
+  const deps = [];
+  for (let i=hi+1; i<rows.length; i++){
+    const r = rows[i]; if (!r) continue;
+    const descTxt = String(r[ci.desc]||""), refTxt = String(r[ci.ref]||"");
+    const valRaw = r[ci.valor];
+    const val = typeof valRaw==="number" ? valRaw : parseNum(valRaw);
+    if (!val || val <= 0) continue;  // solo abonos (plata que entra)
+    const up = (descTxt+" "+refTxt).toUpperCase();
+    const esEnvia = up.includes("COLVANES") || up.includes("ENVIA") || refTxt.replace(/\D/g,"").startsWith("800185306");
+    if (!esEnvia) continue;
+    const f = r[ci.fecha]; let fiso = null;
+    if (f instanceof Date) fiso = `${f.getFullYear()}-${String(f.getMonth()+1).padStart(2,"0")}-${String(f.getDate()).padStart(2,"0")}`;
+    else { const m=String(f).match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/); if(m) fiso=`${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`; }
+    deps.push({ fecha:fiso, valor:val, desc:descTxt });
+  }
+  return deps;
+}
+
+// Empareja cada traslado con un depósito de ENVIA por fecha (mismo día o hasta 3 días después).
+function conciliar(traslados, deposits){
+  const used = new Array(deposits.length).fill(false);
+  [...traslados].sort((a,b)=>(a.fecha||"").localeCompare(b.fecha||"")).forEach(t => {
+    t.recibido = null;
+    let idx = deposits.findIndex((d,i)=>!used[i] && d.fecha===t.fecha);
+    if (idx < 0) idx = deposits.findIndex((d,i)=>{ if(used[i]||!d.fecha||!t.fecha) return false; const diff=(Date.parse(d.fecha)-Date.parse(t.fecha))/86400000; return diff>=0 && diff<=3; });
+    if (idx >= 0){ used[idx]=true; t.recibido = deposits[idx].valor; }
+  });
+  return deposits.filter((d,i)=>!used[i]);  // depósitos de ENVIA sin traslado emparejado
+}
+
 function renderPagosDelMes(){
   const el = document.getElementById("tbodyPagosMes");
   if (!el) return;
   const hoy = new Date();
   const ym = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,"0")}`;
   const meses = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
-  // flete (columna "Total" de despachos) por guía, para estimar el descuento de ENVIA
-  const fleteDe = {};
-  guiasData.forEach(g => { fleteDe[g.guia] = Number(g.total_flete)||0; });
   const porTras = {};
   pagosData.filter(p => (p.fec_traslado||"").slice(0,7) === ym).forEach(p => {
     const k = p.num_traslado || "—";
-    (porTras[k] = porTras[k] || { num:k, fecha:p.fec_traslado, guias:0, bruto:0, flete:0 });
+    (porTras[k] = porTras[k] || { num:k, fecha:p.fec_traslado, guias:0, bruto:0 });
     porTras[k].guias++;
     porTras[k].bruto += Number(p.valor_producto)||0;
-    porTras[k].flete += fleteDe[p.guia]||0;
     if ((p.fec_traslado||"") > (porTras[k].fecha||"")) porTras[k].fecha = p.fec_traslado;
   });
-  const lista = Object.values(porTras).sort((a,b)=> (b.fecha||"").localeCompare(a.fecha||""));
-  lista.forEach(t => t.neto = t.bruto - t.flete);
+  const lista = Object.values(porTras);
+  let sobrantes = [];
+  if (bancoCargado) sobrantes = conciliar(lista, bancoDeposits.filter(d=>(d.fecha||"").slice(0,7)===ym));
+  lista.sort((a,b)=> (b.fecha||"").localeCompare(a.fecha||""));
   const bruto = lista.reduce((s,t)=>s+t.bruto,0);
-  const flete = lista.reduce((s,t)=>s+t.flete,0);
-  const neto  = bruto - flete;
   const guiasTot = lista.reduce((s,t)=>s+t.guias,0);
-  document.getElementById("pmTotal").textContent = formatMoney(neto);
-  document.getElementById("pmResumen").textContent = `— lo que ENVIA debería consignarte en ${meses[hoy.getMonth()]} ${hoy.getFullYear()} (neto estimado)`;
-  document.getElementById("pmSub").textContent = lista.length
-    ? `${lista.length} traslado(s) · ${guiasTot} guía(s) · bruto ${formatMoney(bruto)} − flete ${formatMoney(flete)}`
-    : "aún no hay pagos este mes";
-  el.innerHTML = lista.length
-    ? lista.map(t => `<tr><td>${(t.fecha||"").split("-").reverse().join("/")}</td><td>${esc(t.num)}</td>`+
-        `<td class="num">${t.guias}</td><td class="num">${formatMoney(t.bruto)}</td>`+
-        `<td class="num">−${formatMoney(t.flete)}</td><td class="num"><strong>${formatMoney(t.neto)}</strong></td></tr>`).join("")
-    : `<tr><td colspan="6" class="empty">Aún no hay pagos registrados este mes.</td></tr>`;
-  document.getElementById("pmNota").textContent =
-    "Neto esperado = recaudo bruto − flete de esas guías: es lo que ENVIA debería consignarte al banco. " +
-    "El flete es estimado (la cifra exacta del descuento/NCR viene en el archivo del traslado de ENVIA, y a veces cruza fletes de otros días), " +
-    "así que puede haber una pequeña diferencia con lo que llegue.";
+
+  document.getElementById("pmResumen").textContent = `— traslados de ${meses[hoy.getMonth()]} ${hoy.getFullYear()} y conciliación con el banco`;
+  document.getElementById("pmTotal").textContent = formatMoney(bruto);
+  document.getElementById("pmSub").textContent = lista.length ? `${lista.length} traslado(s) · ${guiasTot} guía(s) reportado(s) por ENVIA` : "aún no hay pagos este mes";
+
+  el.innerHTML = lista.length ? lista.map(t => {
+    let recibido = '<span style="color:var(--muted)">—</span>', desc = '<span style="color:var(--muted)">—</span>', estado = '<span style="color:var(--muted)">carga el extracto</span>';
+    if (bancoCargado) {
+      if (t.recibido != null) {
+        recibido = formatMoney(t.recibido);
+        const d = t.bruto - t.recibido;
+        desc = d > 0 ? "−"+formatMoney(d) : formatMoney(0);
+        estado = '<span class="pill-ok">✅ llegó</span>';
+      } else { estado = '<span class="pill-falta">⏳ no ha llegado</span>'; }
+    }
+    return `<tr><td>${(t.fecha||"").split("-").reverse().join("/")}</td><td>${esc(t.num)}</td>`+
+      `<td class="num">${t.guias}</td><td class="num">${formatMoney(t.bruto)}</td>`+
+      `<td class="num">${recibido}</td><td class="num">${desc}</td><td>${estado}</td></tr>`;
+  }).join("") : `<tr><td colspan="7" class="empty">Aún no hay pagos registrados este mes.</td></tr>`;
+
+  const cr = document.getElementById("concResumen");
+  if (bancoCargado) {
+    const llegaron = lista.filter(t=>t.recibido!=null);
+    const faltan = lista.filter(t=>t.recibido==null);
+    const recibidoTot = llegaron.reduce((s,t)=>s+t.recibido,0);
+    const descTot = llegaron.reduce((s,t)=>s+(t.bruto-t.recibido),0);
+    cr.style.display = "";
+    cr.innerHTML =
+      `ENVIA reportó <strong>${formatMoney(bruto)}</strong> en ${lista.length} traslado(s). ` +
+      `Llegó al banco <span class="pill-ok">${formatMoney(recibidoTot)}</span> (${llegaron.length}). ` +
+      `Descuento de ENVIA (fletes y comisiones): <span class="pill-dif">${formatMoney(descTot)}</span>. ` +
+      (faltan.length ? `<span class="pill-falta">⏳ No han llegado ${faltan.length}: ${faltan.map(t=>t.num).join(", ")}.</span>` : `<span class="pill-ok">✓ Todos los traslados del mes ya cayeron al banco.</span>`) +
+      (sobrantes.length ? `<br><span style="color:var(--muted)">Hay ${sobrantes.length} depósito(s) de ENVIA en el banco sin traslado en los datos: ${sobrantes.map(d=>formatMoney(d.valor)).join(", ")}. Dale a “Actualizar desde ENVIA” para traerlos.</span>` : "");
+  } else { cr.style.display = "none"; }
+
+  document.getElementById("pmNota").textContent = bancoCargado
+    ? "El descuento es lo que ENVIA te retuvo de esa consignación por flete y comisiones. Varía por traslado: a veces consignan completo y a veces aplican fletes acumulados de varios días."
+    : "Carga el extracto de Bancolombia (Excel) y la herramienta cruza cada traslado con lo que realmente llegó al banco, mostrándote el descuento real y cuáles faltan.";
 }
 
 async function cargarTablero() {
@@ -953,6 +1074,7 @@ async function cargarTablero() {
     ]);
     document.getElementById("lastSync").textContent = "Actualizado: " + new Date().toLocaleString("es-CO");
     renderPagoHoy();
+    renderDespachosMes();
     renderPagosDelMes();
     renderPendientesCobro();
     renderTotalPorCobrar(renderDineroEnCamino());
@@ -1499,6 +1621,26 @@ function renderTablero() {
 // ---------- Eventos ----------
 
 document.getElementById("btnRefresh").addEventListener("click", cargarTablero);
+
+// Cargar extracto de Bancolombia (Excel) — se procesa en el navegador, no se sube a ningún lado.
+document.getElementById("btnCargarExtracto").addEventListener("click", () => document.getElementById("fileExtracto").click());
+document.getElementById("fileExtracto").addEventListener("change", async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  const st = document.getElementById("extractoStatus");
+  st.textContent = "Leyendo " + file.name + "…";
+  try {
+    const buf = await file.arrayBuffer();
+    bancoDeposits = parseExtracto(buf);
+    bancoCargado = true;
+    st.textContent = `✓ ${file.name}: ${bancoDeposits.length} depósito(s) de ENVIA en el extracto.`;
+    renderPagosDelMes();
+  } catch (err) {
+    bancoCargado = false;
+    st.textContent = "⚠ No se pudo leer el archivo (" + (err.message||err) + "). Debe ser el Excel del extracto de Bancolombia.";
+  }
+  ev.target.value = "";
+});
 
 // Botón "Actualizar desde ENVIA": corre la actualización en el servidor (Supabase
 // Edge Function), que baja de ENVIA y actualiza la base; luego recarga el tablero.
