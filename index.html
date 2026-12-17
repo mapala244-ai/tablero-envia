@@ -267,12 +267,12 @@
       <span class="cobro-sub" id="pmSub">—</span>
     </div>
     <div class="table-wrap">
-      <div class="table-scroll" style="max-height:300px;">
+      <div class="table-scroll" style="max-height:320px;">
         <table>
           <thead>
-            <tr><th>Fecha</th><th>Traslado</th><th class="num">Guías</th><th class="num">Valor (bruto)</th></tr>
+            <tr><th>Fecha</th><th>Traslado</th><th class="num">Guías</th><th class="num">Bruto</th><th class="num">Flete (desc.)</th><th class="num">Neto esperado</th></tr>
           </thead>
-          <tbody id="tbodyPagosMes"><tr><td colspan="4" class="empty">Sin datos.</td></tr></tbody>
+          <tbody id="tbodyPagosMes"><tr><td colspan="6" class="empty">Sin datos.</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -910,23 +910,38 @@ function renderPagosDelMes(){
   const hoy = new Date();
   const ym = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,"0")}`;
   const meses = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+  // flete (columna "Total" de despachos) por guía, para estimar el descuento de ENVIA
+  const fleteDe = {};
+  guiasData.forEach(g => { fleteDe[g.guia] = Number(g.total_flete)||0; });
   const porTras = {};
   pagosData.filter(p => (p.fec_traslado||"").slice(0,7) === ym).forEach(p => {
     const k = p.num_traslado || "—";
-    (porTras[k] = porTras[k] || { num:k, fecha:p.fec_traslado, guias:0, valor:0 });
-    porTras[k].guias++; porTras[k].valor += Number(p.valor_producto)||0;
+    (porTras[k] = porTras[k] || { num:k, fecha:p.fec_traslado, guias:0, bruto:0, flete:0 });
+    porTras[k].guias++;
+    porTras[k].bruto += Number(p.valor_producto)||0;
+    porTras[k].flete += fleteDe[p.guia]||0;
     if ((p.fec_traslado||"") > (porTras[k].fecha||"")) porTras[k].fecha = p.fec_traslado;
   });
   const lista = Object.values(porTras).sort((a,b)=> (b.fecha||"").localeCompare(a.fecha||""));
-  const total = lista.reduce((s,t)=>s+t.valor,0);
+  lista.forEach(t => t.neto = t.bruto - t.flete);
+  const bruto = lista.reduce((s,t)=>s+t.bruto,0);
+  const flete = lista.reduce((s,t)=>s+t.flete,0);
+  const neto  = bruto - flete;
   const guiasTot = lista.reduce((s,t)=>s+t.guias,0);
-  document.getElementById("pmTotal").textContent = formatMoney(total);
-  document.getElementById("pmResumen").textContent = `— consignaciones de ${meses[hoy.getMonth()]} ${hoy.getFullYear()}`;
-  document.getElementById("pmSub").textContent = lista.length ? `${lista.length} traslado(s) · ${guiasTot} guía(s)` : "aún no hay pagos este mes";
+  document.getElementById("pmTotal").textContent = formatMoney(neto);
+  document.getElementById("pmResumen").textContent = `— lo que ENVIA debería consignarte en ${meses[hoy.getMonth()]} ${hoy.getFullYear()} (neto estimado)`;
+  document.getElementById("pmSub").textContent = lista.length
+    ? `${lista.length} traslado(s) · ${guiasTot} guía(s) · bruto ${formatMoney(bruto)} − flete ${formatMoney(flete)}`
+    : "aún no hay pagos este mes";
   el.innerHTML = lista.length
-    ? lista.map(t => `<tr><td>${(t.fecha||"").split("-").reverse().join("/")}</td><td>${esc(t.num)}</td><td class="num">${t.guias}</td><td class="num">${formatMoney(t.valor)}</td></tr>`).join("")
-    : `<tr><td colspan="4" class="empty">Aún no hay pagos registrados este mes.</td></tr>`;
-  document.getElementById("pmNota").textContent = "Es lo que ENVIA dice que te consignó este mes (valor bruto recaudado). Al banco llega menos: ENVIA descuenta el flete de ahí.";
+    ? lista.map(t => `<tr><td>${(t.fecha||"").split("-").reverse().join("/")}</td><td>${esc(t.num)}</td>`+
+        `<td class="num">${t.guias}</td><td class="num">${formatMoney(t.bruto)}</td>`+
+        `<td class="num">−${formatMoney(t.flete)}</td><td class="num"><strong>${formatMoney(t.neto)}</strong></td></tr>`).join("")
+    : `<tr><td colspan="6" class="empty">Aún no hay pagos registrados este mes.</td></tr>`;
+  document.getElementById("pmNota").textContent =
+    "Neto esperado = recaudo bruto − flete de esas guías: es lo que ENVIA debería consignarte al banco. " +
+    "El flete es estimado (la cifra exacta del descuento/NCR viene en el archivo del traslado de ENVIA, y a veces cruza fletes de otros días), " +
+    "así que puede haber una pequeña diferencia con lo que llegue.";
 }
 
 async function cargarTablero() {
