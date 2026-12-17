@@ -260,6 +260,25 @@
     <div class="card gold"><div class="lbl">Flete total</div><div class="val" id="cFlete">$0</div><div class="hint" id="cFleteSinFact">—</div></div>
   </div>
 
+  <div class="panel">
+    <h2>Pagos de ENVIA este mes <small id="pmResumen">— traslados (consignaciones) del mes en curso</small></h2>
+    <div class="cobro-head">
+      <span class="cobro-total" id="pmTotal">$0</span>
+      <span class="cobro-sub" id="pmSub">—</span>
+    </div>
+    <div class="table-wrap">
+      <div class="table-scroll" style="max-height:300px;">
+        <table>
+          <thead>
+            <tr><th>Fecha</th><th>Traslado</th><th class="num">Guías</th><th class="num">Valor (bruto)</th></tr>
+          </thead>
+          <tbody id="tbodyPagosMes"><tr><td colspan="4" class="empty">Sin datos.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="nota" id="pmNota"></div>
+  </div>
+
   <div class="panel destacado">
     <h2>Entregadas pendientes de cobro <small>— guías que ENVIA ya entregó pero todavía no consignó</small></h2>
     <div class="cobro-head">
@@ -884,6 +903,32 @@ async function renderPagoHoy(){
   }
 }
 
+// ---- Panel: pagos (traslados) del mes en curso ----
+function renderPagosDelMes(){
+  const el = document.getElementById("tbodyPagosMes");
+  if (!el) return;
+  const hoy = new Date();
+  const ym = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,"0")}`;
+  const meses = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+  const porTras = {};
+  pagosData.filter(p => (p.fec_traslado||"").slice(0,7) === ym).forEach(p => {
+    const k = p.num_traslado || "—";
+    (porTras[k] = porTras[k] || { num:k, fecha:p.fec_traslado, guias:0, valor:0 });
+    porTras[k].guias++; porTras[k].valor += Number(p.valor_producto)||0;
+    if ((p.fec_traslado||"") > (porTras[k].fecha||"")) porTras[k].fecha = p.fec_traslado;
+  });
+  const lista = Object.values(porTras).sort((a,b)=> (b.fecha||"").localeCompare(a.fecha||""));
+  const total = lista.reduce((s,t)=>s+t.valor,0);
+  const guiasTot = lista.reduce((s,t)=>s+t.guias,0);
+  document.getElementById("pmTotal").textContent = formatMoney(total);
+  document.getElementById("pmResumen").textContent = `— consignaciones de ${meses[hoy.getMonth()]} ${hoy.getFullYear()}`;
+  document.getElementById("pmSub").textContent = lista.length ? `${lista.length} traslado(s) · ${guiasTot} guía(s)` : "aún no hay pagos este mes";
+  el.innerHTML = lista.length
+    ? lista.map(t => `<tr><td>${(t.fecha||"").split("-").reverse().join("/")}</td><td>${esc(t.num)}</td><td class="num">${t.guias}</td><td class="num">${formatMoney(t.valor)}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="empty">Aún no hay pagos registrados este mes.</td></tr>`;
+  document.getElementById("pmNota").textContent = "Es lo que ENVIA dice que te consignó este mes (valor bruto recaudado). Al banco llega menos: ENVIA descuenta el flete de ahí.";
+}
+
 async function cargarTablero() {
   document.getElementById("tbody").innerHTML = '<tr><td colspan="14" class="empty">Cargando datos del tablero...</td></tr>';
   try {
@@ -893,6 +938,7 @@ async function cargarTablero() {
     ]);
     document.getElementById("lastSync").textContent = "Actualizado: " + new Date().toLocaleString("es-CO");
     renderPagoHoy();
+    renderPagosDelMes();
     renderPendientesCobro();
     renderTotalPorCobrar(renderDineroEnCamino());
     renderDineroFrenado();
