@@ -304,6 +304,22 @@
     <div class="nota" id="pmNota"></div>
   </div>
 
+  <div class="panel">
+    <h2>Para la DIAN · reserva de IVA <small id="ivaResumen">— guías pagadas del mes</small></h2>
+    <div class="cobro-head">
+      <span class="cobro-total" id="ivaReservar">$0</span>
+      <span class="cobro-sub" id="ivaSub">— IVA a reservar</span>
+    </div>
+    <div class="cards">
+      <div class="card"><div class="lbl">Guías pagadas</div><div class="val" id="ivaGuias">0</div></div>
+      <div class="card"><div class="lbl">Precio recaudado</div><div class="val" id="ivaPrecio">$0</div></div>
+      <div class="card amber"><div class="lbl">Flete descontado</div><div class="val" id="ivaFlete">$0</div></div>
+      <div class="card"><div class="lbl">Neto (base + IVA)</div><div class="val" id="ivaNeto">$0</div></div>
+      <div class="card"><div class="lbl">Base gravable</div><div class="val" id="ivaBase">$0</div></div>
+    </div>
+    <div class="nota" id="ivaNota"></div>
+  </div>
+
   <div class="panel destacado">
     <h2>Entregadas pendientes de cobro <small>— guías que ENVIA ya entregó pero todavía no consignó</small></h2>
     <div class="cobro-head">
@@ -928,6 +944,35 @@ async function renderPagoHoy(){
   }
 }
 
+// ---- Panel: reserva de IVA para la DIAN (guías pagadas del mes) ----
+function renderIva(){
+  if (!document.getElementById("ivaReservar")) return;
+  const hoy = new Date();
+  const ym = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,"0")}`;
+  const meses = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+  const fleteDe = {};
+  guiasData.forEach(g => { fleteDe[g.guia] = Number(g.total_flete)||0; });
+  let n=0, precio=0, flete=0;
+  pagosData.filter(p => (p.fec_traslado||"").slice(0,7) === ym).forEach(p => {
+    n++; precio += Number(p.valor_producto)||0; flete += fleteDe[p.guia]||0;
+  });
+  const neto = precio - flete;        // a cada guía se le descuenta su flete
+  const base = neto / 1.19;           // IVA 19% incluido en el neto
+  const iva  = neto - base;
+  const set = (id,v)=>{ document.getElementById(id).textContent = v; };
+  set("ivaReservar", formatMoney(Math.round(iva)));
+  set("ivaSub", `— IVA a reservar para la DIAN (${n} guía/s pagada/s en ${meses[hoy.getMonth()]})`);
+  set("ivaGuias", n);
+  set("ivaPrecio", formatMoney(precio));
+  set("ivaFlete", "−"+formatMoney(flete));
+  set("ivaNeto", formatMoney(neto));
+  set("ivaBase", formatMoney(Math.round(base)));
+  document.getElementById("ivaResumen").textContent = `— ${meses[hoy.getMonth()]} ${hoy.getFullYear()}: IVA 19% incluido, sobre (precio − flete)`;
+  document.getElementById("ivaNota").textContent =
+    "Son las guías que ENVIA te consignó este mes (recaudo cobrado). A cada una se le descuenta su flete; sobre ese neto el IVA (19%) va incluido. " +
+    "Guarda ese IVA para pagarle a la DIAN. Es un estimado de reserva; confírmalo con tu contador.";
+}
+
 // ---- Panel: despachos a recaudo del mes ----
 function renderDespachosMes(){
   if (!document.getElementById("dmTotal")) return;
@@ -1098,6 +1143,7 @@ async function cargarTablero() {
     renderPagoHoy();
     renderDespachosMes();
     renderPagosDelMes();
+    renderIva();
     renderPendientesCobro();
     renderTotalPorCobrar(renderDineroEnCamino());
     renderDineroFrenado();
